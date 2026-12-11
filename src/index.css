@@ -1,9 +1,61 @@
 @import "tailwindcss";
 
-/* Hides the scrollbar of the horizontal course filter, the row still scrolls. */
+/* dark: utilities follow the .dark class on <html>, set by ThemeToggle. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Hides the scrollbar of horizontal rows, the row still scrolls. */
 @utility no-scrollbar {
   scrollbar-width: none;
   &::-webkit-scrollbar {
     display: none;
   }
+}
+
+/*
+  Dark mode (V2). Tailwind colours are CSS variables, so instead of adding
+  dark: to every element we swap the palette: greys are inverted, light
+  tints become dark tints and dark text colours become light.
+  Buttons in indigo-600/emerald-600 keep their colour and their white text.
+*/
+.dark {
+  color-scheme: dark;
+
+  --color-gray-50: #12151c;
+  --color-gray-100: #1e222c;
+  --color-gray-200: #2b303c;
+  --color-gray-300: #3d4350;
+  --color-gray-400: #7c8494;
+  --color-gray-500: #a0a7b4;
+  --color-gray-600: #b9bfca;
+  --color-gray-700: #d0d4dc;
+  --color-gray-800: #e2e5ea;
+  --color-gray-900: #f1f3f6;
+
+  --color-indigo-50: #1f2347;
+  --color-indigo-100: #292e5c;
+  --color-indigo-200: #363c74;
+  --color-indigo-300: #4a51a0;
+  --color-indigo-700: #a5b4fc;
+  --color-indigo-800: #c7d2fe;
+  --color-indigo-900: #dfe5ff;
+  --color-indigo-950: #eef1ff;
+
+  --color-emerald-50: #0f2a22;
+  --color-emerald-100: #12352b;
+  --color-emerald-200: #1b4d3d;
+  --color-emerald-700: #6ee7b7;
+  --color-emerald-800: #a7f3d0;
+
+  --color-amber-50: #33270d;
+  --color-amber-200: #5a4515;
+  --color-amber-600: #fbbf24;
+  --color-amber-700: #fcd34d;
+  --color-amber-900: #fde68a;
+
+  --color-rose-50: #3a1820;
+}
+
+.dark .bg-white,
+.dark .focus\:bg-white:focus {
+  background-color: #1a1d26;
 }

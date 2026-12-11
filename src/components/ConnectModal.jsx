@@ -3,7 +3,11 @@ import { Send, X } from 'lucide-react'
 
 // Pop-up with a ready message. "Αποστολή" does not send anything, it only updates the screen.
 function ConnectModal({ student, onClose, onSend }) {
-  const [selectedCourse, setSelectedCourse] = useState(student.suggestedCourse)
+  // Shared courses come from the live recommender; without any, offer the student's own courses.
+  const courseChoices = student.sharedCourses.length > 0 ? student.sharedCourses : student.courses
+  const [selectedCourse, setSelectedCourse] = useState(
+    courseChoices.includes(student.suggestedCourse) ? student.suggestedCourse : courseChoices[0],
+  )
   const [activeTemplate, setActiveTemplate] = useState('project')
   const [message, setMessage] = useState(student.suggestedMessage)
 
@@ -16,12 +20,12 @@ function ConnectModal({ student, onClose, onSend }) {
     {
       id: 'study',
       label: 'Για Εξεταστική',
-      text: `Γεια σου ${student.vocative}! Είδα ότι παρακολουθούμε μαζί το μάθημα «${selectedCourse}» και έχουμε παρόμοιο στόχο βαθμού (${student.gradeGoal}). Θέλεις να οργανώσουμε κοινό διάβασμα;`,
+      text: `Γεια σου ${student.vocative}! Είδα ότι ενδιαφερόμαστε και οι δύο για το μάθημα «${selectedCourse}» και έχουμε παρόμοιο στόχο βαθμού (${student.gradeGoal}). Θέλεις να οργανώσουμε κοινό διάβασμα;`,
     },
     {
       id: 'exchange',
       label: 'Ανταλλαγή γνώσεων',
-      text: `Γεια σου ${student.vocative}! Βγήκαμε ${student.matchScore}% ταίριασμα. Εγώ μπορώ να σε βοηθήσω σε ${student.lookingFor.join(' & ')} και εσύ σε ${student.skills.slice(0, 2).join(' & ')}. Κάνουμε ομάδα;`,
+      text: `Γεια σου ${student.vocative}! Βγήκαμε ${student.matchScore}% ταίριασμα. Εγώ μπορώ να σε βοηθήσω σε ${student.lookingFor.join(' & ')} και εσύ σε ${student.skills.slice(0, 2).map((s) => s.name).join(' & ')}. Κάνουμε ομάδα;`,
     },
   ]
 
@@ -59,7 +63,7 @@ function ConnectModal({ student, onClose, onSend }) {
         <div className="mt-2">
           <span className="text-xs font-medium text-gray-500">Επίλεξε μάθημα:</span>
           <div className="mt-1 flex flex-wrap gap-1.5">
-            {student.sharedCourses.map((course) => (
+            {courseChoices.map((course) => (
               <button
                 key={course}
                 type="button"

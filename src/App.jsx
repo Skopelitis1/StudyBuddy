@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import MobileShell from './components/MobileShell.jsx'
 import DesktopIntro from './components/DesktopIntro.jsx'
 import ChatModal from './components/ChatModal.jsx'
@@ -7,14 +7,13 @@ import Requests from './pages/Requests.jsx'
 import Profile from './pages/Profile.jsx'
 import MLLogic from './pages/MLLogic.jsx'
 import {
-  activePreferences as initialPreferences,
+  activeMeetingPreferences as initialMeetingPreferences,
   currentUser as initialUser,
-  gradeGoalOptions,
   incomingRequests,
+  meetingPreferences,
   recommendedStudents,
-  studyPreferences,
-  studyTimeOptions,
 } from './data/mockData.js'
+import { rankStudents, scoreStudent } from './data/recommender.js'
 
 const extraAutoReplies = [
   'Τέλεια! Σου στέλνω το link για το κοινό μας έγγραφο.',
@@ -22,18 +21,33 @@ const extraAutoReplies = [
   'Πολύ καλή ιδέα! Θα έχω έτοιμο το δικό μου κομμάτι μέχρι αύριο.',
 ]
 
+function readIntroDismissed() {
+  try {
+    return localStorage.getItem('studybuddy-intro-dismissed') === 'yes'
+  } catch {
+    return false
+  }
+}
+
 // The state lives here, so the clicks are kept when the user changes tab.
 function App() {
   const [activeTab, setActiveTab] = useState('discover')
   const [user, setUser] = useState(initialUser)
   const [sentRequestIds, setSentRequestIds] = useState([])
+  const [sentCourses, setSentCourses] = useState({})
   const [savedIds, setSavedIds] = useState([])
   const [requests, setRequests] = useState(incomingRequests)
   const [partners, setPartners] = useState([])
-  const [activePreferences, setActivePreferences] = useState(initialPreferences)
+  const [partnerRatings, setPartnerRatings] = useState({})
+  const [meetingPrefs, setMeetingPrefs] = useState(initialMeetingPreferences)
   const [activeChatPartner, setActiveChatPartner] = useState(null)
   const [chatsByPartnerId, setChatsByPartnerId] = useState({})
   const [toastMessage, setToastMessage] = useState(null)
+  const [showIntro, setShowIntro] = useState(() => !readIntroDismissed())
+
+  // V2: the recommender runs on every profile change, so the scores are live.
+  const students = useMemo(() => rankStudents(user, recommendedStudents), [user])
+  const scoredRequests = useMemo(() => requests.map((request) => scoreStudent(user, request)), [user, requests])
 
   function showToast(text) {
     setToastMessage(text)
@@ -42,27 +56,23 @@ function App() {
     }, 2600)
   }
 
-  function ensurePartnerChat(partner, initialText) {
-    setChatsByPartnerId((prev) => {
-      if (prev[partner.id]) return prev
-      return {
-        ...prev,
-        [partner.id]: [
-          {
-            sender: 'them',
-            text: initialText || partner.autoReply,
-            time: 'Μόλις τώρα',
-          },
-        ],
-      }
-    })
+  function handleDismissIntro() {
+    setShowIntro(false)
+    try {
+      localStorage.setItem('studybuddy-intro-dismissed', 'yes')
+    } catch {
+      // Storage can be blocked; the intro just shows again next visit.
+    }
   }
 
-  function handleSendRequest(studentId, customMessage) {
+  function handleSendRequest(studentId, customMessage, course) {
     if (!sentRequestIds.includes(studentId)) {
       setSentRequestIds([...sentRequestIds, studentId])
     }
-    const student = recommendedStudents.find((s) => s.id === studentId)
+    const student = students.find((s) => s.id === studentId)
+    if (course) {
+      setSentCourses((prev) => ({ ...prev, [studentId]: course }))
+    }
     if (student && customMessage) {
       setChatsByPartnerId((prev) => ({
         ...prev,
@@ -89,12 +99,13 @@ function App() {
     }
   }
 
+  // V2: accepting a request opens an empty chat. The user writes first,
+  // helped by suggested first messages, instead of finding a message already sent.
   function handleAccept(requestId) {
-    const accepted = requests.find((request) => request.id === requestId)
+    const accepted = scoredRequests.find((request) => request.id === requestId)
     if (!accepted) return
     setPartners([...partners, accepted])
     setRequests(requests.filter((request) => request.id !== requestId))
-    ensurePartnerChat(accepted, accepted.autoReply)
     showToast(`Νέα συνεργασία με ${accepted.name}!`)
   }
 
@@ -103,13 +114,12 @@ function App() {
   }
 
   function handleSimulateSentAccept(studentId) {
-    const student = recommendedStudents.find((s) => s.id === studentId)
+    const student = students.find((s) => s.id === studentId)
     if (!student) return
     setSentRequestIds(sentRequestIds.filter((id) => id !== studentId))
     if (!partners.some((p) => p.id === student.id)) {
-      setPartners([...partners, { ...student, course: student.suggestedCourse }])
+      setPartners([...partners, { ...student, course: sentCourses[student.id] || student.suggestedCourse }])
     }
-    ensurePartnerChat(student, student.autoReply)
     showToast(`Ο/Η ${student.name} αποδέχτηκε το αίτημά σου!`)
   }
 
@@ -118,14 +128,16 @@ function App() {
     showToast('Τα αρχικά αιτήματα επανήλθαν.')
   }
 
-  function handleSendMessage(partnerId, text) {
-    const currentMessages = chatsByPartnerId[partnerId] || []
-    const replyIndex = Math.floor(currentMessages.length / 2) % extraAutoReplies.length
-    const autoReplyText = extraAutoReplies[replyIndex]
+  function handleSendMessage(partner, text) {
+    const currentMessages = chatsByPartnerId[partner.id] || []
+    const myMessages = currentMessages.filter((m) => m.sender === 'me').length
+    // The partner's own first reply, then generic replies.
+    const autoReplyText =
+      myMessages === 0 ? partner.autoReply : extraAutoReplies[(myMessages - 1) % extraAutoReplies.length]
 
     setChatsByPartnerId({
       ...chatsByPartnerId,
-      [partnerId]: [
+      [partner.id]: [
         ...currentMessages,
         { sender: 'me', text, time: 'Μόλις τώρα' },
         { sender: 'them', text: autoReplyText, time: 'Μόλις τώρα' },
@@ -133,12 +145,17 @@ function App() {
     })
   }
 
-  function handleTogglePreference(preferenceId) {
-    if (activePreferences.includes(preferenceId)) {
-      setActivePreferences(activePreferences.filter((id) => id !== preferenceId))
-    } else {
-      setActivePreferences([...activePreferences, preferenceId])
-    }
+  function handleRatePartner(partnerId, stars) {
+    setPartnerRatings({ ...partnerRatings, [partnerId]: stars })
+    showToast('Ευχαριστούμε! Η αξιολόγηση βοηθά άλλους φοιτητές να διαλέξουν συνεργάτη.')
+  }
+
+  function handleToggleMeetingPref(preferenceId) {
+    setMeetingPrefs(
+      meetingPrefs.includes(preferenceId)
+        ? meetingPrefs.filter((id) => id !== preferenceId)
+        : [...meetingPrefs, preferenceId],
+    )
   }
 
   function handleUpdateSkillLevel(skillName, delta) {
@@ -157,6 +174,8 @@ function App() {
     setUser({
       ...user,
       skills: [...user.skills, { name: skillName, level: 60 }],
+      // A skill you have is not one you are looking for.
+      lookingFor: user.lookingFor.filter((s) => s !== skillName),
     })
     showToast(`Προστέθηκε η δεξιότητα ${skillName}.`)
   }
@@ -172,45 +191,53 @@ function App() {
     const exists = user.lookingFor.includes(skillName)
     setUser({
       ...user,
-      lookingFor: exists
-        ? user.lookingFor.filter((s) => s !== skillName)
-        : [...user.lookingFor, skillName],
+      lookingFor: exists ? user.lookingFor.filter((s) => s !== skillName) : [...user.lookingFor, skillName],
     })
   }
 
   function handleToggleCourse(courseName) {
     const exists = user.courses.includes(courseName)
-    if (exists && user.courses.length <= 1) return
+    if (exists && user.courses.length <= 1) {
+      showToast('Χρειάζεται τουλάχιστον ένα μάθημα.')
+      return
+    }
     setUser({
       ...user,
-      courses: exists
-        ? user.courses.filter((c) => c !== courseName)
-        : [...user.courses, courseName],
+      courses: exists ? user.courses.filter((c) => c !== courseName) : [...user.courses, courseName],
     })
   }
 
-  function handleCycleStudyTime() {
-    const currentIndex = studyTimeOptions.indexOf(user.studyTime)
-    const nextIndex = (currentIndex + 1) % studyTimeOptions.length
-    setUser({ ...user, studyTime: studyTimeOptions[nextIndex] })
+  function handleToggleStudyTime(time) {
+    const exists = user.studyTimes.includes(time)
+    if (exists && user.studyTimes.length <= 1) {
+      showToast('Διάλεξε τουλάχιστον μία ώρα διαβάσματος.')
+      return
+    }
+    setUser({
+      ...user,
+      studyTimes: exists ? user.studyTimes.filter((t) => t !== time) : [...user.studyTimes, time],
+    })
   }
 
-  function handleCycleGradeGoal() {
-    const currentIndex = gradeGoalOptions.indexOf(user.gradeGoal)
-    const nextIndex = (currentIndex + 1) % gradeGoalOptions.length
-    setUser({ ...user, gradeGoal: gradeGoalOptions[nextIndex] })
+  function handleSetGradeGoal(goal) {
+    setUser({ ...user, gradeGoal: goal })
   }
 
-  const sentStudents = recommendedStudents.filter((student) => sentRequestIds.includes(student.id))
+  const sentStudents = students
+    .filter((student) => sentRequestIds.includes(student.id))
+    .map((student) => ({ ...student, selectedCourse: sentCourses[student.id] }))
   const partnerIds = partners.map((p) => p.id)
 
   return (
-    <div className="flex min-h-dvh items-center justify-center gap-16 bg-linear-to-br from-indigo-50 via-white to-violet-100 sm:p-6">
+    <div className="flex min-h-dvh items-center justify-center gap-16 bg-linear-to-br from-indigo-50 via-white to-violet-100 sm:p-6 dark:from-slate-950 dark:via-slate-900 dark:to-indigo-950">
       <DesktopIntro onNavigate={setActiveTab} />
 
       <MobileShell activeTab={activeTab} onTabChange={setActiveTab} requestCount={requests.length}>
         {toastMessage && (
-          <div className="sticky top-2 z-10 mx-4 mt-2 rounded-xl bg-gray-900/90 px-3.5 py-2 text-center text-xs font-medium text-white shadow-md">
+          <div
+            role="status"
+            className="sticky top-2 z-10 mx-4 mt-2 rounded-xl bg-black/85 px-3.5 py-2 text-center text-xs font-medium text-white shadow-md"
+          >
             {toastMessage}
           </div>
         )}
@@ -218,26 +245,32 @@ function App() {
         {activeTab === 'discover' && (
           <Discover
             currentUser={user}
-            students={recommendedStudents}
+            students={students}
             sentRequestIds={sentRequestIds}
             partnerIds={partnerIds}
             savedIds={savedIds}
+            showIntro={showIntro}
+            onDismissIntro={handleDismissIntro}
             onToggleSave={handleToggleSave}
             onSendRequest={handleSendRequest}
             onCancelRequest={handleCancelRequest}
             onOpenChat={setActiveChatPartner}
+            onNavigate={setActiveTab}
           />
         )}
         {activeTab === 'requests' && (
           <Requests
-            requests={requests}
+            requests={scoredRequests}
             sentStudents={sentStudents}
             partners={partners}
+            partnerRatings={partnerRatings}
+            currentUser={user}
             onAccept={handleAccept}
             onDecline={handleDecline}
             onCancelSent={handleCancelRequest}
             onSimulateSentAccept={handleSimulateSentAccept}
             onOpenChat={setActiveChatPartner}
+            onRatePartner={handleRatePartner}
             onResetRequests={handleResetRequests}
             onNavigate={setActiveTab}
           />
@@ -245,30 +278,29 @@ function App() {
         {activeTab === 'profile' && (
           <Profile
             user={user}
-            preferences={studyPreferences}
-            activePreferences={activePreferences}
-            onTogglePreference={handleTogglePreference}
+            meetingPreferences={meetingPreferences}
+            activeMeetingPreferences={meetingPrefs}
+            onToggleMeetingPreference={handleToggleMeetingPref}
             onUpdateSkillLevel={handleUpdateSkillLevel}
             onAddSkill={handleAddSkill}
             onRemoveSkill={handleRemoveSkill}
             onToggleLookingFor={handleToggleLookingFor}
             onToggleCourse={handleToggleCourse}
-            onCycleStudyTime={handleCycleStudyTime}
-            onCycleGradeGoal={handleCycleGradeGoal}
+            onToggleStudyTime={handleToggleStudyTime}
+            onSetGradeGoal={handleSetGradeGoal}
+            topMatch={students[0]}
+            suggestionCount={students.length}
             sentCount={sentRequestIds.length}
             partnerCount={partners.length}
           />
         )}
-        {activeTab === 'ml' && <MLLogic />}
+        {activeTab === 'ml' && <MLLogic user={user} students={students} onNavigate={setActiveTab} />}
 
         {activeChatPartner && (
           <ChatModal
             partner={activeChatPartner}
-            messages={
-              chatsByPartnerId[activeChatPartner.id] || [
-                { sender: 'them', text: activeChatPartner.autoReply, time: 'Μόλις τώρα' },
-              ]
-            }
+            currentUser={user}
+            messages={chatsByPartnerId[activeChatPartner.id] || []}
             onSendMessage={handleSendMessage}
             onClose={() => setActiveChatPartner(null)}
           />
